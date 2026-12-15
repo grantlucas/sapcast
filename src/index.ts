@@ -5,7 +5,8 @@ import {
   scoreDay,
   findBestWindow,
   generateRecommendation,
-  getSeasonInfo,
+  getSeasonContext,
+  applySeasonContext,
   type ForecastDay,
   type SeasonInfo,
 } from './scoring';
@@ -158,8 +159,10 @@ async function handleForecast(request: Request, env: Env): Promise<Response> {
 
   // Find best tapping window and generate recommendation
   const bestWindow = findBestWindow(days);
-  const recommendation = generateRecommendation(days, bestWindow);
-  const seasonInfo = getSeasonInfo(lat, new Date().getFullYear());
+  const today = days[0]?.date ?? new Date().toISOString().split('T')[0];
+  const season = getSeasonContext(lat, today);
+  const recommendation = applySeasonContext(generateRecommendation(days, bestWindow), bestWindow, season);
+  const seasonInfo = season.info;
 
   const result: ForecastResult = {
     current,
@@ -250,7 +253,7 @@ async function handleGeocode(request: Request, env: Env): Promise<Response> {
 // ── Demo scenarios ─────────────────────────────────────────────────────────
 //
 // Canned data for the hosted /demo page. Sapcast is only useful during the
-// ~3-week tapping season — outside it there's no freeze-thaw to show a
+// few-week tapping season — outside it there's no freeze-thaw to show a
 // first-time visitor, so the live forecast can't make the case for itself.
 // These scenarios push fabricated but plausible temperatures through the
 // real scoring/ensemble code (scoreDay, findBestWindow,
@@ -261,7 +264,6 @@ async function handleGeocode(request: Request, env: Env): Promise<Response> {
 // screenshots in DEMO.md.
 
 const DEMO_TODAY = '2026-03-10';
-const DEMO_YEAR = 2026;
 const DEMO_LAT = 45.35; // Ottawa valley — a mid-range sugarbush latitude
 
 const DEMO_SOURCE_NAMES = ['Pirate Weather (US)', 'ECMWF (EU)', 'GEM (Canada)', 'GFS (US)'];
@@ -274,6 +276,7 @@ const DEMO_HIGH_OFFSETS = [0.7, -1.2, 0.8, -0.3];
 interface DemoScenario {
   label: string;
   current: CurrentConditions;
+  today?: string; // defaults to DEMO_TODAY — set to show other season phases
   temps: [number, number][]; // [low, high] per day, °C
   summaries: string[];
 }
@@ -335,6 +338,36 @@ const DEMO_SCENARIOS: Record<string, DemoScenario> = {
       'Flurries in the morning.',
     ],
   },
+  'off-season': {
+    label: 'December freeze-thaw — too early to tap',
+    today: '2025-12-15',
+    current: { temperature: 3.1, summary: 'Overcast', icon: 'cloudy' },
+    temps: [[-5, 5], [-4, 6], [-6, 4], [-3, 7], [-2, 3], [-8, -1], [-10, -3]],
+    summaries: [
+      'Overcast throughout the day.',
+      'Partly cloudy throughout the day.',
+      'Light snow overnight.',
+      'Mild with some sun.',
+      'Drizzle in the afternoon.',
+      'Turning colder.',
+      'Clear and cold.',
+    ],
+  },
+  'early-start': {
+    label: 'Sustained run two weeks before the usual opening',
+    today: '2026-02-06',
+    current: { temperature: 2.4, summary: 'Partly Cloudy', icon: 'partly-cloudy-day' },
+    temps: [[-6, 5], [-5, 6], [-4, 7], [-3, 6], [-7, 3], [-9, 1], [-12, -2]],
+    summaries: [
+      'Partly cloudy throughout the day.',
+      'Sunny and mild.',
+      'Clear throughout the day.',
+      'Mostly cloudy throughout the day.',
+      'Light snow in the evening.',
+      'Turning colder.',
+      'Clear and frigid.',
+    ],
+  },
   'season-over': {
     label: 'Season done — no freezing nights left',
     current: { temperature: 13.1, summary: 'Sunny', icon: 'clear-day' },
@@ -351,9 +384,9 @@ const DEMO_SCENARIOS: Record<string, DemoScenario> = {
   },
 };
 
-function demoDates(n: number): string[] {
+function demoDates(n: number, today: string): string[] {
   const out: string[] = [];
-  const start = new Date(DEMO_TODAY + 'T12:00:00Z');
+  const start = new Date(today + 'T12:00:00Z');
   for (let i = 0; i < n; i++) {
     const d = new Date(start);
     d.setUTCDate(d.getUTCDate() + i);
@@ -364,7 +397,7 @@ function demoDates(n: number): string[] {
 
 function buildDemoForecast(name: string): ForecastResult {
   const sc = DEMO_SCENARIOS[name] ?? DEMO_SCENARIOS['tap-now'];
-  const dates = demoDates(sc.temps.length);
+  const dates = demoDates(sc.temps.length, sc.today ?? DEMO_TODAY);
 
   const namedSources = DEMO_SOURCE_NAMES.map((sourceName, si) => ({
     name: sourceName,
@@ -392,8 +425,9 @@ function buildDemoForecast(name: string): ForecastResult {
   });
 
   const bestWindow = findBestWindow(days);
-  const recommendation = generateRecommendation(days, bestWindow);
-  const seasonInfo = getSeasonInfo(DEMO_LAT, DEMO_YEAR);
+  const season = getSeasonContext(DEMO_LAT, dates[0]);
+  const recommendation = applySeasonContext(generateRecommendation(days, bestWindow), bestWindow, season);
+  const seasonInfo = season.info;
 
   return {
     current: sc.current,
@@ -612,6 +646,7 @@ const PAGE_STYLES = `
   .rec-no_window { background: #f5f0eb; }
   .rec-season_over { background: #fde8e8; }
   .rec-too_cold { background: #e8f0fd; }
+  .rec-off_season { background: #ece8f5; }
 
   .season-info-box {
     padding: 14px;
@@ -1678,7 +1713,8 @@ ${phSnippet}
     upcoming: '\u{1F4C5}',
     no_window: '\u{1F32B}',
     season_over: '\u{2600}',
-    too_cold: '\u{2744}'
+    too_cold: '\u{2744}',
+    off_season: '\u{1F4C6}'
   };
 
   function render() {
@@ -1697,7 +1733,7 @@ ${phSnippet}
     recHTML += '<span class="rec-icon">' + (recIcons[rec.type] || '') + '</span>';
     recHTML += '<div>';
     recHTML += '<div style="font-weight:600;">' + rec.message + '</div>';
-    if (d.bestWindow) {
+    if (d.bestWindow && rec.type !== 'off_season' && rec.type !== 'season_over') {
       recHTML += '<div class="window-dates" style="margin-top:6px;">'
         + formatWindowDates(d.bestWindow.startDate, d.bestWindow.endDate) + '</div>';
       recHTML += '<div class="window-detail">'
@@ -1713,6 +1749,7 @@ ${phSnippet}
       siEl.innerHTML = '<div class="season-info-box">'
         + '<div>' + d.seasonInfo.message + '</div>'
         + '<div class="season-info-dates">'
+        + (d.seasonInfo.opensDate ? '<span><strong>Opens:</strong> ' + dayName(d.seasonInfo.opensDate) + '</span>' : '')
         + '<span><strong>Tap by:</strong> ' + dayName(d.seasonInfo.tapByDate) + '</span>'
         + '<span><strong>Season end:</strong> ' + dayName(d.seasonInfo.seasonEndDate) + '</span>'
         + '</div></div>';
@@ -2050,23 +2087,27 @@ ${phSnippet}
 
 // ── Hosted demo page ────────────────────────────────────────────────────────
 //
-// Sapcast is only useful during the ~3-week tapping season, so an off-season
+// Sapcast is only useful during the few-week tapping season, so an off-season
 // visitor who lands on sapcast.ca sees nothing but "poor" days. /demo is a
 // standalone page — same UI, same scoring code — seeded with the canned
 // DEMO_SCENARIOS above instead of a live weather fetch, so it can make the
 // case for the tool year-round.
 
-const DEMO_SCENARIO_ORDER = ['tap-now', 'upcoming', 'marginal', 'too-cold', 'season-over'];
+const DEMO_SCENARIO_ORDER = ['tap-now', 'upcoming', 'marginal', 'too-cold', 'off-season', 'early-start', 'season-over'];
 
 const DEMO_TAB_LABELS: Record<string, string> = {
   'tap-now': 'Tap now',
   upcoming: 'Coming this week',
   marginal: 'One good day',
   'too-cold': 'Still frozen solid',
+  'off-season': 'Too early',
+  'early-start': 'Early start',
   'season-over': "Season's over",
 };
 
 const DEMO_CAPTIONS: Record<string, string> = {
+  'off-season': "Mid-December, and the forecast looks like a sugaring week — nights below freezing, days in the thaw. Don't fall for it. The trees aren't set up for a sap season yet, and a taphole drilled now will have dried up long before the real runs in late winter. Sapcast knows roughly when the season opens at your latitude and won't talk you into tapping months early.",
+  'early-start': "It's a couple of weeks before the season usually opens here, but the forecast shows a solid multi-day run. Seasons have been creeping earlier, so when the weather makes a real case, Sapcast lets it win — with a heads-up that tapholes only last about four weeks, so tapping early can cost you the last runs of the year.",
   'tap-now': "This is the week you want. Five nights below freezing in a row, each day climbing back into the thaw — that's a proper run, not a fluke. I've had five-day stretches like this out-produce the two weeks around them combined. If your taps aren't in yet, this is the forecast that gets you off the couch.",
   upcoming: "Nothing worth tapping for yet, but Friday starts a real three-day run. I'd use these few days to actually get taps in and buckets hung, so I'm not scrambling on the first good morning — waiting for the freeze-thaw to show up before you go drill holes is how you miss the first day of a run.",
   marginal: "There's one good day buried in here, and normally I'd tell you to sit on your hands. One day alone barely fills a bucket — I've tapped for exactly this kind of day before and gotten a liter for the trouble, plus a hole in a tree I didn't need yet. This is the forecast being honest instead of talking you into something.",
@@ -2267,7 +2308,8 @@ ${phSnippet}
     upcoming: '\\u{1F4C5}',
     no_window: '\\u{1F32B}',
     season_over: '\\u{2600}',
-    too_cold: '\\u{2744}'
+    too_cold: '\\u{2744}',
+    off_season: '\\u{1F4C6}'
   };
 
   function render() {
@@ -2284,7 +2326,7 @@ ${phSnippet}
     recHTML += '<span class="rec-icon">' + (recIcons[rec.type] || '') + '</span>';
     recHTML += '<div>';
     recHTML += '<div style="font-weight:600;">' + rec.message + '</div>';
-    if (d.bestWindow) {
+    if (d.bestWindow && rec.type !== 'off_season' && rec.type !== 'season_over') {
       recHTML += '<div class="window-dates" style="margin-top:6px;">'
         + formatWindowDates(d.bestWindow.startDate, d.bestWindow.endDate) + '</div>';
       recHTML += '<div class="window-detail">'
@@ -2299,6 +2341,7 @@ ${phSnippet}
       siEl.innerHTML = '<div class="season-info-box">'
         + '<div>' + d.seasonInfo.message + '</div>'
         + '<div class="season-info-dates">'
+        + (d.seasonInfo.opensDate ? '<span><strong>Opens:</strong> ' + dayName(d.seasonInfo.opensDate) + '</span>' : '')
         + '<span><strong>Tap by:</strong> ' + dayName(d.seasonInfo.tapByDate) + '</span>'
         + '<span><strong>Season end:</strong> ' + dayName(d.seasonInfo.seasonEndDate) + '</span>'
         + '</div></div>';

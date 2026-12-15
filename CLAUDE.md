@@ -41,6 +41,12 @@ step):
   and `generateRecommendation` (produces a typed recommendation message).
   Domain types (`Rating`, `ForecastDay`, `BestWindow`, `Recommendation`) are
   also exported from this module.
+  Season timing lives here too: `getSeasonInfo` interpolates opens / tap-by /
+  season-end dates from latitude, `getSeasonContext` places today in a phase
+  (`off_pre`, `early_shoulder`, `in_season`, `late_shoulder`, `off_post`), and
+  `applySeasonContext` adjusts the forecast recommendation for that phase —
+  the calendar is a prior, and the forecast can override it inside the
+  shoulder bands.
 
 All temperatures are in Celsius. The scoring thresholds are exported constants
 at the top of `scoring.ts`.

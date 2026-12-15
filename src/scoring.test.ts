@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { scoreDay, findBestWindow, generateRecommendation, formatDate, getSeasonInfo, doyToDate, type ForecastDay } from './scoring';
+import {
+  scoreDay, findBestWindow, generateRecommendation, formatDate, getSeasonInfo, doyToDate,
+  getSeasonContext, applySeasonContext, addDays,
+  CLIMATE_SHIFT_DAYS, TAPHOLE_LIFE_DAYS, OPENS_SLACK_DAYS, EARLY_SHOULDER_DAYS, LATE_SHOULDER_DAYS,
+  type ForecastDay, type Recommendation, type SeasonContext,
+} from './scoring';
 
 // ── Helper to build a day object for findBestWindow / generateRecommendation ──
 function day(date: string, tempLow: number, tempHigh: number): ForecastDay {
@@ -427,23 +432,25 @@ describe('doyToDate', () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe('getSeasonInfo', () => {
+  const S = CLIMATE_SHIFT_DAYS;
+
   describe('exact reference point matches', () => {
     it('lat 39 — Southern OH/PA', () => {
       const info = getSeasonInfo(39, 2026);
-      expect(info.tapByDate).toBe(doyToDate(45, 2026));
-      expect(info.seasonEndDate).toBe(doyToDate(59, 2026));
+      expect(info.tapByDate).toBe(doyToDate(45 - S, 2026));
+      expect(info.seasonEndDate).toBe(doyToDate(59 - S, 2026));
     });
 
     it('lat 45 — Vermont/NH', () => {
       const info = getSeasonInfo(45, 2026);
-      expect(info.tapByDate).toBe(doyToDate(76, 2026));
-      expect(info.seasonEndDate).toBe(doyToDate(90, 2026));
+      expect(info.tapByDate).toBe(doyToDate(76 - S, 2026));
+      expect(info.seasonEndDate).toBe(doyToDate(90 - S, 2026));
     });
 
     it('lat 49 — Far northern Ontario', () => {
       const info = getSeasonInfo(49, 2026);
-      expect(info.tapByDate).toBe(doyToDate(104, 2026));
-      expect(info.seasonEndDate).toBe(doyToDate(118, 2026));
+      expect(info.tapByDate).toBe(doyToDate(104 - S, 2026));
+      expect(info.seasonEndDate).toBe(doyToDate(118 - S, 2026));
     });
   });
 
@@ -451,17 +458,17 @@ describe('getSeasonInfo', () => {
     it('lat 41 — halfway between 39 and 43', () => {
       const info = getSeasonInfo(41, 2026);
       // tapByDoy: 45 + 0.5 * (65-45) = 55
-      expect(info.tapByDate).toBe(doyToDate(55, 2026));
+      expect(info.tapByDate).toBe(doyToDate(55 - S, 2026));
       // seasonEndDoy: 59 + 0.5 * (79-59) = 69
-      expect(info.seasonEndDate).toBe(doyToDate(69, 2026));
+      expect(info.seasonEndDate).toBe(doyToDate(69 - S, 2026));
     });
 
     it('lat 44 — quarter between 43 and 45', () => {
       const info = getSeasonInfo(44, 2026);
       // tapByDoy: 65 + 0.5 * (76-65) = 65 + 5.5 = 71 (rounded)
-      expect(info.tapByDate).toBe(doyToDate(71, 2026));
+      expect(info.tapByDate).toBe(doyToDate(71 - S, 2026));
       // seasonEndDoy: 79 + 0.5 * (90-79) = 79 + 5.5 = 85 (rounded)
-      expect(info.seasonEndDate).toBe(doyToDate(85, 2026));
+      expect(info.seasonEndDate).toBe(doyToDate(85 - S, 2026));
     });
   });
 
@@ -494,21 +501,167 @@ describe('getSeasonInfo', () => {
     it('contains key phrases', () => {
       const info = getSeasonInfo(45, 2026);
       expect(info.message).toContain('Based on your latitude');
+      expect(info.message).toContain('opens around');
       expect(info.message).toContain('wraps up around');
       expect(info.message).toContain('tap your trees anyway');
-      expect(info.message).toContain('early tapping doesn\'t reduce yield');
+      expect(info.message).toContain('about 4 weeks');
     });
   });
 
   describe('leap year handling', () => {
     it('produces valid dates for leap year 2028', () => {
       const info = getSeasonInfo(45, 2028);
-      // DOY 76 in leap year 2028 = Mar 16 (one day earlier than non-leap)
-      expect(info.tapByDate).toBe(doyToDate(76, 2028));
-      expect(info.seasonEndDate).toBe(doyToDate(90, 2028));
+      // Same DOY lands one calendar day earlier than in a non-leap year
+      expect(info.tapByDate).toBe(doyToDate(76 - S, 2028));
+      expect(info.seasonEndDate).toBe(doyToDate(90 - S, 2028));
       // Both should be valid date strings
       expect(new Date(info.tapByDate + 'T12:00:00').getFullYear()).toBe(2028);
       expect(new Date(info.seasonEndDate + 'T12:00:00').getFullYear()).toBe(2028);
     });
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Season bounds
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe('getSeasonInfo — season bounds', () => {
+  it('opens a taphole-life plus slack before season end', () => {
+    const info = getSeasonInfo(45, 2026);
+    expect(info.opensDate).toBe(addDays(info.seasonEndDate, -(TAPHOLE_LIFE_DAYS + OPENS_SLACK_DAYS)));
+  });
+
+  it('puts the shoulders outside the expected season', () => {
+    const info = getSeasonInfo(45, 2026);
+    expect(info.earlyShoulderStart).toBe(addDays(info.opensDate, -EARLY_SHOULDER_DAYS));
+    expect(info.lateShoulderEnd).toBe(addDays(info.seasonEndDate, LATE_SHOULDER_DAYS));
+  });
+
+  it('orders the dates opens < tap by < season end at every latitude', () => {
+    for (const lat of [39, 41, 43, 45, 47, 49]) {
+      const info = getSeasonInfo(lat, 2026);
+      expect(info.opensDate < info.tapByDate).toBe(true);
+      expect(info.tapByDate < info.seasonEndDate).toBe(true);
+    }
+  });
+
+  it('opens later further north', () => {
+    expect(getSeasonInfo(39, 2026).opensDate < getSeasonInfo(45, 2026).opensDate).toBe(true);
+    expect(getSeasonInfo(45, 2026).opensDate < getSeasonInfo(49, 2026).opensDate).toBe(true);
+  });
+});
+
+describe('addDays', () => {
+  it('crosses month and year boundaries', () => {
+    expect(addDays('2026-02-27', 2)).toBe('2026-03-01');
+    expect(addDays('2027-01-05', -10)).toBe('2026-12-26');
+  });
+});
+
+describe('getSeasonContext', () => {
+  const LAT = 45;
+  const info2026 = getSeasonInfo(LAT, 2026);
+
+  it('mid-December is off_pre and shows next year\'s season', () => {
+    const ctx = getSeasonContext(LAT, '2026-12-15');
+    expect(ctx.phase).toBe('off_pre');
+    expect(ctx.info.opensDate.startsWith('2027-')).toBe(true);
+  });
+
+  it('early January is off_pre for the same year', () => {
+    const ctx = getSeasonContext(LAT, '2026-01-05');
+    expect(ctx.phase).toBe('off_pre');
+    expect(ctx.info.opensDate).toBe(info2026.opensDate);
+  });
+
+  it('phase boundaries', () => {
+    expect(getSeasonContext(LAT, addDays(info2026.earlyShoulderStart, -1)).phase).toBe('off_pre');
+    expect(getSeasonContext(LAT, info2026.earlyShoulderStart).phase).toBe('early_shoulder');
+    expect(getSeasonContext(LAT, addDays(info2026.opensDate, -1)).phase).toBe('early_shoulder');
+    expect(getSeasonContext(LAT, info2026.opensDate).phase).toBe('in_season');
+    expect(getSeasonContext(LAT, info2026.seasonEndDate).phase).toBe('in_season');
+    expect(getSeasonContext(LAT, addDays(info2026.seasonEndDate, 1)).phase).toBe('late_shoulder');
+    expect(getSeasonContext(LAT, info2026.lateShoulderEnd).phase).toBe('late_shoulder');
+    expect(getSeasonContext(LAT, addDays(info2026.lateShoulderEnd, 1)).phase).toBe('off_post');
+  });
+
+  it('summer is off_post with next season\'s dates; fall is off_pre', () => {
+    const summer = getSeasonContext(LAT, '2026-06-15');
+    expect(summer.phase).toBe('off_post');
+    expect(summer.info.opensDate.startsWith('2027-')).toBe(true);
+    expect(getSeasonContext(LAT, '2026-09-15').phase).toBe('off_pre');
+  });
+
+  it('an early shoulder that starts in late December is caught across the year boundary', () => {
+    // At 39° the early shoulder for next year's season begins in late December
+    const next = getSeasonInfo(39, 2027);
+    expect(next.earlyShoulderStart.startsWith('2026-12-')).toBe(true);
+    const ctx = getSeasonContext(39, next.earlyShoulderStart);
+    expect(ctx.phase).toBe('early_shoulder');
+    expect(ctx.info.opensDate).toBe(next.opensDate);
+  });
+});
+
+describe('applySeasonContext', () => {
+  const info = getSeasonInfo(45, 2026);
+  const ctx = (phase: SeasonContext['phase']): SeasonContext => ({ phase, info });
+
+  // Builds a forecast + window + base recommendation from [low, high] pairs
+  function scenario(temps: [number, number][]) {
+    const days = temps.map(([lo, hi], i) => day(addDays('2026-03-01', i), lo, hi));
+    const win = findBestWindow(days);
+    return { win, rec: generateRecommendation(days, win) };
+  }
+
+  const strongRun = scenario([[-5, 6], [-4, 7], [-6, 5], [-3, 8], [5, 12], [6, 14], [5, 13]]);
+  const twoDay = scenario([[-5, 6], [-4, 7], [5, 12], [6, 14], [5, 13], [6, 12], [7, 15]]);
+  const allWarm = scenario([[3, 14], [4, 16], [5, 15], [6, 18], [4, 13], [5, 16], [7, 19]]);
+  const frozen = scenario([[-18, -6], [-20, -8], [-15, -3], [-12, 0], [-14, -2], [-16, -5], [-11, 1]]);
+
+  it('in season passes the forecast recommendation through', () => {
+    expect(applySeasonContext(strongRun.rec, strongRun.win, ctx('in_season'))).toEqual(strongRun.rec);
+  });
+
+  it('off_pre blocks even a strong run', () => {
+    const rec = applySeasonContext(strongRun.rec, strongRun.win, ctx('off_pre'));
+    expect(rec.type).toBe('off_season');
+    expect(rec.message).toContain('Too early');
+    expect(rec.message).toContain(formatDate(info.opensDate));
+  });
+
+  it('off_post is season over regardless of forecast', () => {
+    const rec = applySeasonContext(strongRun.rec, strongRun.win, ctx('off_post'));
+    expect(rec.type).toBe('season_over');
+  });
+
+  it('early shoulder: a sustained run overrides the calendar', () => {
+    const rec = applySeasonContext(strongRun.rec, strongRun.win, ctx('early_shoulder'));
+    expect(rec.type).toBe('tap_now');
+    expect(rec.message).toContain('starting early');
+    expect(rec.message).toContain('4 weeks');
+  });
+
+  it('early shoulder: a short run does not', () => {
+    expect(twoDay.rec.type).toBe('tap_now');
+    const rec = applySeasonContext(twoDay.rec, twoDay.win, ctx('early_shoulder'));
+    expect(rec.type).toBe('off_season');
+    expect(rec.message).toContain('Not yet');
+  });
+
+  it('late shoulder: active freeze-thaw keeps the season going', () => {
+    const rec = applySeasonContext(twoDay.rec, twoDay.win, ctx('late_shoulder'));
+    expect(rec.type).toBe('tap_now');
+    expect(rec.message).toContain('running late');
+  });
+
+  it('late shoulder: no runs means pull your taps', () => {
+    const rec = applySeasonContext(allWarm.rec, allWarm.win, ctx('late_shoulder'));
+    expect(rec.type).toBe('season_over');
+    expect(rec.message).toContain('pull your taps');
+  });
+
+  it('late shoulder: a cold snap stays too_cold', () => {
+    const rec: Recommendation = applySeasonContext(frozen.rec, frozen.win, ctx('late_shoulder'));
+    expect(rec.type).toBe('too_cold');
   });
 });
