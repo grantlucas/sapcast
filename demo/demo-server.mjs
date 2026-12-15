@@ -1,15 +1,15 @@
 // Sapcast demo server — synthetic mid-season forecasts for screenshots and
 // manual UI review.
 //
-// Sapcast is only useful for about three weeks a year. Outside the season
+// Sapcast is only useful for a few weeks a year. Outside the season
 // there is no freeze-thaw in the live forecast, so every day rates "poor" and
 // most of the UI can't be exercised. This server proxies the real frontend
 // from `wrangler dev` but answers /api/forecast with canned temperatures.
 //
 // The temperatures are the only fabricated input: they are fed through the
 // real `src/weather.ts` and `src/scoring.ts`, so ratings, the best window, the
-// recommendation and the season dates are whatever the production code
-// computes.
+// recommendation, the season phase and the season dates are whatever the
+// production code computes.
 //
 // Usage:
 //   1. npm run dev                  # real worker on :8787
@@ -29,15 +29,16 @@ import {
   scoreDay,
   findBestWindow,
   generateRecommendation,
-  getSeasonInfo,
+  getSeasonContext,
+  applySeasonContext,
 } from '../src/scoring.ts';
 
 const UPSTREAM = process.env.SAPCAST_UPSTREAM ?? 'http://127.0.0.1:8787';
 const PORT = Number(process.env.PORT ?? 8788);
 
 // Faux "today" — mid-season for a latitude-45 sugarbush (Ottawa valley).
+// Scenarios can set their own `today` to show other season phases.
 const TODAY = '2026-03-10';
-const YEAR = 2026;
 const LAT = 45.35;
 
 const SOURCE_NAMES = [
@@ -52,9 +53,9 @@ const SOURCE_NAMES = [
 const LOW_OFFSETS = [-0.9, 0.4, 1.1, -0.6];
 const HIGH_OFFSETS = [0.7, -1.2, 0.8, -0.3];
 
-function dates(n) {
+function dates(n, today) {
   const out = [];
-  const start = new Date(TODAY + 'T12:00:00Z');
+  const start = new Date(today + 'T12:00:00Z');
   for (let i = 0; i < n; i++) {
     const d = new Date(start);
     d.setUTCDate(d.getUTCDate() + i);
@@ -122,6 +123,36 @@ const SCENARIOS = {
       'Flurries in the morning.',
     ],
   },
+  'off-season': {
+    label: 'December freeze-thaw — too early to tap',
+    today: '2025-12-15',
+    current: { temperature: 3.1, summary: 'Overcast', icon: 'cloudy' },
+    temps: [[-5, 5], [-4, 6], [-6, 4], [-3, 7], [-2, 3], [-8, -1], [-10, -3]],
+    summaries: [
+      'Overcast throughout the day.',
+      'Partly cloudy throughout the day.',
+      'Light snow overnight.',
+      'Mild with some sun.',
+      'Drizzle in the afternoon.',
+      'Turning colder.',
+      'Clear and cold.',
+    ],
+  },
+  'early-start': {
+    label: 'Sustained run two weeks before the usual opening',
+    today: '2026-02-06',
+    current: { temperature: 2.4, summary: 'Partly Cloudy', icon: 'partly-cloudy-day' },
+    temps: [[-6, 5], [-5, 6], [-4, 7], [-3, 6], [-7, 3], [-9, 1], [-12, -2]],
+    summaries: [
+      'Partly cloudy throughout the day.',
+      'Sunny and mild.',
+      'Clear throughout the day.',
+      'Mostly cloudy throughout the day.',
+      'Light snow in the evening.',
+      'Turning colder.',
+      'Clear and frigid.',
+    ],
+  },
   'season-over': {
     label: 'Season done — no freezing nights left',
     current: { temperature: 13.1, summary: 'Sunny', icon: 'clear-day' },
@@ -142,7 +173,7 @@ const SCENARIOS = {
 
 function buildForecast(name) {
   const sc = SCENARIOS[name];
-  const ds = dates(sc.temps.length);
+  const ds = dates(sc.temps.length, sc.today ?? TODAY);
 
   const namedSources = SOURCE_NAMES.map((sourceName, si) => ({
     name: sourceName,
@@ -170,6 +201,7 @@ function buildForecast(name) {
   });
 
   const bestWindow = findBestWindow(days);
+  const season = getSeasonContext(LAT, ds[0]);
 
   return {
     current: sc.current,
@@ -184,8 +216,8 @@ function buildForecast(name) {
           avgScore: bestWindow.totalScore / bestWindow.days.length,
         }
       : null,
-    recommendation: generateRecommendation(days, bestWindow),
-    seasonInfo: getSeasonInfo(LAT, YEAR),
+    recommendation: applySeasonContext(generateRecommendation(days, bestWindow), bestWindow, season),
+    seasonInfo: season.info,
     cached: false,
   };
 }
@@ -218,6 +250,7 @@ const server = http.createServer(async (req, res) => {
         return {
           name,
           label: sc.label,
+          today: sc.today ?? TODAY,
           type: f.recommendation.type,
           message: f.recommendation.message,
           ratings: f.days.map((d) => d.rating),

@@ -3,11 +3,12 @@
 A tour of everything Sapcast does, from first load to the tapping guides.
 
 > **The weather in these screenshots is synthetic.** Sapcast is only useful for
-> about three weeks a year — outside the season there is no freeze-thaw in the
+> a few weeks a year — outside the season there is no freeze-thaw in the
 > live forecast, every day rates *poor*, and most of the interface can't be
 > exercised. So these captures run against a demo server that serves canned
 > temperatures for a faux **10 March 2026** at **45.35, -75.75** (Ottawa
-> valley).
+> valley). Two scenarios move the date instead (mid-December and early February)
+> to show how the season calendar shapes the recommendation.
 >
 > The temperatures are the only fabricated input. They are fed through the real
 > [`src/weather.ts`](src/weather.ts) and [`src/scoring.ts`](src/scoring.ts), so
@@ -20,7 +21,7 @@ A tour of everything Sapcast does, from first load to the tapping guides.
 - [The whole picture](#the-whole-picture)
 - [Working out where you are](#working-out-where-you-are)
 - [Choosing your units](#choosing-your-units)
-- [The recommendation, in five flavours](#the-recommendation-in-five-flavours)
+- [The recommendation, in seven flavours](#the-recommendation-in-seven-flavours)
 - [Season timing](#season-timing)
 - [The 7-day forecast](#the-7-day-forecast)
 - [Where the numbers come from](#where-the-numbers-come-from)
@@ -84,10 +85,12 @@ read. It re-renders in place — no refetch.
 
 ![The same seven-day forecast in Fahrenheit](screenshots/units-fahrenheit-forecast.png)
 
-## The recommendation, in five flavours
+## The recommendation, in seven flavours
 
 The recommendation is derived from the longest consecutive run of good-or-better
-days, and reads differently depending on what the week looks like.
+days, and reads differently depending on what the week looks like — and on
+where the week falls in your latitude's sap season (see
+[Season timing](#season-timing)).
 
 <!-- markdownlint-disable MD013 -->
 | State | When you see it | Colour |
@@ -96,7 +99,9 @@ days, and reads differently depending on what the week looks like.
 | **Upcoming** | The run starts later in the week | Amber |
 | **Brief window** | The best run is a single day — not worth much sap | Neutral |
 | **Too cold** | Nothing rises above freezing; the season hasn't started | Blue |
-| **Season over** | No freezing nights left in the forecast | Red |
+| **Season over** | No freezing nights left in the forecast, or well past the season | Red |
+| **Too early** | Before the season opens — freeze-thaw or not | Lavender |
+| **Early start** | A sustained run shortly before the usual opening | Green |
 <!-- markdownlint-enable MD013 -->
 
 **Tap now** — five straight freeze-thaw days from -5 °C to 6 °C onward. The
@@ -123,17 +128,43 @@ fill buckets, so Sapcast says so instead of overselling it.
 
 ![Season may be over — no freezing nights in the forecast](screenshots/recommendation-season-over.png)
 
+**Too early** — mid-December, and the week looks like a sugaring week: nights
+below freezing, days in the thaw. It doesn't matter. A taphole drilled now would
+dry up long before the real runs, so outside the season the calendar wins and
+the window dates are hidden.
+
+![Too early to tap — sap season near you typically opens around Fri, Feb 20](screenshots/recommendation-too-early.png)
+
+**Early start** — two weeks before the usual opening, but the forecast shows a
+five-day run. Seasons have been creeping earlier, so within three weeks of the
+opening a sustained run (three or more good days) is allowed to start the
+season — with a warning that tapholes only last about four weeks.
+
+![Season looks to be starting early — tap now, with a taphole-life warning](screenshots/recommendation-early-start.png)
+
 ## Season timing
 
 The forecast only sees seven days, which isn't enough to tell you that you're
-running out of March. This card interpolates typical tap-by and season-end dates
-from your latitude, so a quiet forecast in late season reads as *tap anyway*
-rather than *wait*.
+running out of March — or that a mild week in December isn't sugaring season.
+This card interpolates typical opening, tap-by and season-end dates from your
+latitude, so a quiet forecast in late season reads as *tap anyway* rather than
+*wait*.
 
-![Season timing — tap by Fri, Mar 20; season end Fri, Apr 3](screenshots/season-timing.png)
+![Season timing — opens Fri, Feb 20; tap by Fri, Mar 13; season end Fri, Mar 27](screenshots/season-timing.png)
 
-At 45.35° that lands on 20 March and 3 April. Further south both dates move
-earlier; further north, later.
+At 45.35° that lands on 20 February, 13 March and 27 March. Further south the
+dates move earlier; further north, later.
+
+- **Season end and tap-by** come from regional extension guidance, moved a week
+  earlier for the shift already seen in long-term records.
+- **Opens** counts back from the season end: about four weeks of taphole life on
+  open spouts, plus a week of slack for cold stretches with no flow.
+
+The calendar is a guide, not a gate. For three weeks either side of the
+expected season the forecast gets the final say: a sustained run can start the
+season early, and live freeze-thaw past the season end keeps it going (*season
+is running late*). Outside those bands the calendar decides — *too early* in
+winter, *season over* in spring and summer.
 
 ## The 7-day forecast
 
@@ -229,6 +260,8 @@ curl localhost:8788/_scenario/tap-now      # tap_now     — 5-day run from toda
 curl localhost:8788/_scenario/upcoming     # upcoming    — 3-day run from Friday
 curl localhost:8788/_scenario/marginal     # no_window   — a single good day
 curl localhost:8788/_scenario/too-cold     # too_cold    — nothing thaws
+curl localhost:8788/_scenario/off-season   # off_season  — December freeze-thaw, too early
+curl localhost:8788/_scenario/early-start  # tap_now     — sustained run before the usual opening
 curl localhost:8788/_scenario/season-over  # season_over — nothing freezes
 ```
 
