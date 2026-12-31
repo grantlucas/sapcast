@@ -5,20 +5,21 @@
 // first-time visitor, so the live forecast can't make the case for itself.
 // These scenarios push fabricated but plausible temperatures through the
 // real Forecast module (buildForecast), so every rating, recommendation and
-// date the demo shows is what the production code actually computes — only the temperatures are made up. The same scenarios
-// generate the screenshots in DEMO.md through demo/demo-server.mjs.
+// date the demo shows is what the production code actually computes — only
+// the temperatures are made up. The same scenarios generate the screenshots
+// in DEMO.md through demo/demo-server.mjs.
 //
 // Imports carry their .ts extension so Node's type stripping can load this
 // module directly, as the local demo server does.
 
-import { buildForecast, type Conditions, type Forecast } from './forecast.ts';
+import { buildForecast, toIsoDate, type ConditionsByDate, type ServedForecast } from './forecast.ts';
 
 export const DEMO_TODAY = '2026-03-10';
 export const DEMO_LAT = 45.35; // Ottawa valley — a mid-range sugarbush latitude
 
 const DEMO_SOURCE_NAMES = ['Pirate Weather (US)', 'ECMWF (EU)', 'GEM (Canada)', 'GFS (US)'];
 
-// Per-model spread around each scenario's [low, high]. Offsets sum to zero so
+// Per-Source spread around each scenario's [low, high]. Offsets sum to zero so
 // the ensemble average lands exactly on the intended temperature.
 const DEMO_LOW_OFFSETS = [-0.9, 0.4, 1.1, -0.6];
 const DEMO_HIGH_OFFSETS = [0.7, -1.2, 0.8, -0.3];
@@ -31,7 +32,11 @@ export interface DemoScenario {
   summaries: string[];
 }
 
-export const DEMO_SCENARIOS: Record<string, DemoScenario> = {
+export const DEMO_SCENARIO_ORDER = ['tap-now', 'upcoming', 'marginal', 'too-cold', 'off-season', 'early-start', 'season-over'] as const;
+
+export type DemoScenarioName = (typeof DEMO_SCENARIO_ORDER)[number];
+
+export const DEMO_SCENARIOS: Record<DemoScenarioName, DemoScenario> = {
   'tap-now': {
     label: 'Five-day excellent run starting today',
     current: { temperature: 4.2, summary: 'Partly Cloudy', icon: 'partly-cloudy-day' },
@@ -134,7 +139,10 @@ export const DEMO_SCENARIOS: Record<string, DemoScenario> = {
   },
 };
 
-export const DEMO_SCENARIO_ORDER = ['tap-now', 'upcoming', 'marginal', 'too-cold', 'off-season', 'early-start', 'season-over'];
+/** Whether `name` names a Demo Scenario. */
+export function isDemoScenarioName(name: string): name is DemoScenarioName {
+  return (DEMO_SCENARIO_ORDER as readonly string[]).includes(name);
+}
 
 function demoDates(n: number, today: string): string[] {
   const out: string[] = [];
@@ -142,19 +150,16 @@ function demoDates(n: number, today: string): string[] {
   for (let i = 0; i < n; i++) {
     const d = new Date(start);
     d.setUTCDate(d.getUTCDate() + i);
-    out.push(d.toISOString().split('T')[0]);
+    out.push(toIsoDate(d));
   }
   return out;
 }
 
-// The response for a Demo Scenario: its Forecast plus the scenario's current
-// conditions and a cached flag, as the Worker's forecast endpoint sends them.
-export type DemoForecast = Forecast & { current: DemoScenario['current']; cached: false };
-
-// Builds the response the hosted demo embeds for a scenario. An unknown name
-// falls back to the tap-now scenario.
-export function buildDemoForecast(name: string): DemoForecast {
-  const sc = DEMO_SCENARIOS[name] ?? DEMO_SCENARIOS['tap-now'];
+// Builds the ServedForecast the hosted demo embeds for a scenario: its
+// Forecast plus the scenario's current conditions, never cached. An unknown
+// name falls back to the tap-now scenario.
+export function buildDemoForecast(name: string): ServedForecast {
+  const sc = DEMO_SCENARIOS[isDemoScenarioName(name) ? name : 'tap-now'];
   const dates = demoDates(sc.temps.length, sc.today ?? DEMO_TODAY);
 
   const sources = DEMO_SOURCE_NAMES.map((sourceName, si) => ({
@@ -166,7 +171,7 @@ export function buildDemoForecast(name: string): DemoForecast {
     })),
   }));
 
-  const conditions: Record<string, Conditions> = {};
+  const conditions: ConditionsByDate = {};
   dates.forEach((date, i) => {
     conditions[date] = { summary: sc.summaries[i] ?? '', icon: '' };
   });

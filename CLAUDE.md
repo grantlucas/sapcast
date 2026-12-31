@@ -61,7 +61,7 @@ Scenario); read it before naming things. The source is plain TypeScript
 
 - **`src/demo.ts`**: the Demo module. Holds the seven Demo Scenarios, their
   order, the demo's fixed today and latitude and the per-Source offsets, and
-  `buildDemoForecast(name)` builds a scenario's response through
+  `buildDemoForecast(name)` builds a scenario's `ServedForecast` through
   `buildForecast`. Both the hosted `/demo` page and the local demo server
   (`demo/demo-server.mjs`, run under Node's TypeScript type stripping) use it,
   so every import reachable from `demo.ts` keeps its `.ts` extension.

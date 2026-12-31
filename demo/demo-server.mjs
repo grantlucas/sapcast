@@ -11,7 +11,7 @@
 // or tune a scenario there and it shows up here too. Only the temperatures
 // are fabricated: the Demo module runs them through the production scoring
 // and season code, so ratings, the Best Window, the Recommendation and the
-// season dates are whatever the production code computes.
+// Season Info are whatever the production code computes.
 //
 // Usage:
 //   1. npm run dev                  # real worker on :8787
@@ -31,14 +31,11 @@ import {
   DEMO_SCENARIO_ORDER,
   DEMO_TODAY,
   buildDemoForecast,
+  isDemoScenarioName,
 } from '../src/demo.ts';
 
 const UPSTREAM = process.env.SAPCAST_UPSTREAM ?? 'http://127.0.0.1:8787';
 const PORT = Number(process.env.PORT ?? 8788);
-
-// buildDemoForecast falls back to tap-now for an unknown name, so check the
-// name here to keep the 404 for a scenario that doesn't exist.
-const isScenario = (name) => Object.hasOwn(DEMO_SCENARIOS, name);
 
 let active = 'tap-now';
 
@@ -52,7 +49,9 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname.startsWith('/_scenario/')) {
     const name = url.pathname.slice('/_scenario/'.length);
-    if (!isScenario(name)) {
+    // buildDemoForecast falls back to tap-now for an unknown name, so check the
+    // name here to keep the 404 for a scenario that doesn't exist.
+    if (!isDemoScenarioName(name)) {
       return json(res, { error: 'unknown scenario', known: DEMO_SCENARIO_ORDER }, 404);
     }
     active = name;

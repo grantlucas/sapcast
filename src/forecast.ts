@@ -33,6 +33,16 @@ export interface Conditions {
   icon: string;
 }
 
+/** Conditions keyed by date (YYYY-MM-DD). */
+export type ConditionsByDate = Record<string, Conditions>;
+
+/** What a user sees as the weather right now. Only some Sources provide it. */
+export interface CurrentConditions {
+  temperature: number | null;
+  summary: string;
+  icon: string;
+}
+
 export interface SourceTemps {
   tempHigh: number;
   tempLow: number;
@@ -54,17 +64,29 @@ export interface Forecast {
   seasonInfo: SeasonInfo;
 }
 
+/**
+ * A Forecast as the Worker's forecast endpoint serves it, and as the hosted
+ * demo embeds it: the Forecast plus the current conditions and whether it came
+ * from the cache.
+ */
+export type ServedForecast = Forecast & { current: CurrentConditions; cached: boolean };
+
+/** The UTC calendar date of `date`, as YYYY-MM-DD. */
+export function toIsoDate(date: Date): string {
+  return date.toISOString().split('T')[0];
+}
+
 const NO_CONDITIONS: Conditions = { summary: '', icon: '' };
 
 /**
- * Builds the Forecast for `lat` from `sources`. `conditions` is keyed by date;
- * a Day with no entry gets an empty summary and icon. Today is the first
- * Day's date, or the current UTC date when there are no Days.
+ * Builds the Forecast for `lat` from `sources`. A Day whose date has no
+ * Conditions gets an empty summary and icon. Today is the first Day's date,
+ * or the current UTC date when there are no Days.
  */
 export function buildForecast(
   sources: Source[],
   lat: number,
-  conditions: Record<string, Conditions> = {},
+  conditions: ConditionsByDate = {},
 ): Forecast {
   const days: ForecastDay[] = ensembleDaily(sources.map((s) => s.days)).map(({ date, tempHigh, tempLow }) => {
     const { rating, score } = scoreDay(tempLow, tempHigh);
@@ -73,7 +95,7 @@ export function buildForecast(
   });
 
   const bestWindow = findBestWindow(days);
-  const today = days[0]?.date ?? new Date().toISOString().split('T')[0];
+  const today = days[0]?.date ?? toIsoDate(new Date());
   const season = getSeasonContext(lat, today);
   const recommendation = applySeasonContext(generateRecommendation(days, bestWindow), bestWindow, season);
 

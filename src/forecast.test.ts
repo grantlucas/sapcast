@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { buildForecast, type Conditions, type Forecast, type Source } from './forecast';
+import { buildForecast, toIsoDate, type ConditionsByDate, type Forecast, type Source } from './forecast';
 
 // Ottawa valley; every date below falls inside its 2026 season, so the
 // Season Context leaves the forecast's Recommendation as it is.
@@ -8,7 +8,7 @@ const LAT = 45.35;
 const cases: {
   label: string;
   sources: Source[];
-  conditions?: Record<string, Conditions>;
+  conditions?: ConditionsByDate;
   expected: Partial<Forecast>;
 }[] = [
   {
@@ -128,5 +128,15 @@ describe('buildForecast', () => {
     // Compare only the fields the row names, each one exactly.
     const named = Object.fromEntries(Object.keys(expected).map((k) => [k, forecast[k as keyof Forecast]]));
     expect(named).toEqual(expected);
+  });
+});
+
+describe('toIsoDate', () => {
+  it.each([
+    { label: 'midday UTC', date: new Date('2026-03-10T12:00:00Z'), expected: '2026-03-10' },
+    { label: 'the last minute of a UTC day', date: new Date('2026-03-10T23:59:00Z'), expected: '2026-03-10' },
+    { label: 'an evening west of UTC that is already the next UTC day', date: new Date('2026-03-10T21:00:00-05:00'), expected: '2026-03-11' },
+  ])('$label', ({ date, expected }) => {
+    expect(toIsoDate(date)).toBe(expected);
   });
 });

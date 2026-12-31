@@ -2,24 +2,21 @@
 // Serves the frontend and proxies/caches weather API requests
 
 import { parsePirateWeatherDaily, parseOpenMeteoDaily } from './weather';
-import { buildForecast, type Conditions, type Forecast, type Source } from './forecast';
-import { buildDemoForecast, DEMO_SCENARIO_ORDER } from './demo';
+import {
+  buildForecast,
+  toIsoDate,
+  type ConditionsByDate,
+  type CurrentConditions,
+  type ServedForecast,
+  type Source,
+} from './forecast';
+import { buildDemoForecast, DEMO_SCENARIO_ORDER, type DemoScenarioName } from './demo';
 
 interface Env {
   FORECAST_CACHE: KVNamespace;
   PIRATE_WEATHER_API_KEY: string;
   POSTHOG_API_KEY?: string;
 }
-
-interface CurrentConditions {
-  temperature: number | null;
-  summary: string;
-  icon: string;
-}
-
-// What /api/forecast sends: the Forecast plus the current conditions and
-// whether it came from the cache.
-type ForecastResult = Forecast & { current: CurrentConditions; cached: boolean };
 
 const CACHE_TTL = 10800; // 3 hours in seconds
 const GEOCODE_CACHE_TTL = 2592000; // 30 days — postal code coords don't change
@@ -62,7 +59,7 @@ async function handleForecast(request: Request, env: Env): Promise<Response> {
   if (env.FORECAST_CACHE) {
     const cached = await env.FORECAST_CACHE.get(cacheKey, 'json');
     if (cached) {
-      return Response.json({ ...(cached as ForecastResult), cached: true });
+      return Response.json({ ...(cached as ServedForecast), cached: true });
     }
   }
 
@@ -100,16 +97,16 @@ async function handleForecast(request: Request, env: Env): Promise<Response> {
   }
 
   // Conditions come from Pirate Weather; other Sources don't provide them
-  const conditions: Record<string, Conditions> = {};
+  const conditions: ConditionsByDate = {};
   if (pwJson) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     for (const d of (pwJson.daily?.data ?? []) as any[]) {
-      const date = new Date(d.time * 1000).toISOString().split('T')[0];
+      const date = toIsoDate(new Date(d.time * 1000));
       conditions[date] = { summary: d.summary ?? '', icon: d.icon ?? '' };
     }
   }
 
-  const result: ForecastResult = { current, ...buildForecast(sources, lat, conditions), cached: false };
+  const result: ServedForecast = { current, ...buildForecast(sources, lat, conditions), cached: false };
 
   // Store in KV cache
   if (env.FORECAST_CACHE) {
@@ -1831,7 +1828,7 @@ ${phSnippet}
 // (demo/demo-server.mjs). The tab labels and captions below are page copy and
 // stay here.
 
-const DEMO_TAB_LABELS: Record<string, string> = {
+const DEMO_TAB_LABELS: Record<DemoScenarioName, string> = {
   'tap-now': 'Tap now',
   upcoming: 'Coming this week',
   marginal: 'One good day',
@@ -1841,7 +1838,7 @@ const DEMO_TAB_LABELS: Record<string, string> = {
   'season-over': "Season's over",
 };
 
-const DEMO_CAPTIONS: Record<string, string> = {
+const DEMO_CAPTIONS: Record<DemoScenarioName, string> = {
   'off-season': "Mid-December, and the forecast looks like a sugaring week — nights below freezing, days in the thaw. Don't fall for it. The trees aren't set up for a sap season yet, and a taphole drilled now will have dried up long before the real runs in late winter. Sapcast knows roughly when the season opens at your latitude and won't talk you into tapping months early.",
   'early-start': "It's a couple of weeks before the season usually opens here, but the forecast shows a solid multi-day run. Seasons have been creeping earlier, so when the weather makes a real case, Sapcast lets it win — with a heads-up that tapholes only last about four weeks, so tapping early can cost you the last runs of the year.",
   'tap-now': "This is the week you want. Five nights below freezing in a row, each day climbing back into the thaw — that's a proper run, not a fluke. I've had five-day stretches like this out-produce the two weeks around them combined. If your taps aren't in yet, this is the forecast that gets you off the couch.",
@@ -1854,7 +1851,7 @@ const DEMO_CAPTIONS: Record<string, string> = {
 function getDemoHTML(posthogKey?: string): string {
   const phSnippet = posthogSnippet(posthogKey);
 
-  const demoData: Record<string, ForecastResult> = {};
+  const demoData: Partial<Record<DemoScenarioName, ServedForecast>> = {};
   for (const name of DEMO_SCENARIO_ORDER) {
     demoData[name] = buildDemoForecast(name);
   }
