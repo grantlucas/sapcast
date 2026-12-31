@@ -1896,8 +1896,10 @@ ${phSnippet}
 // visitor who lands on sapcast.ca sees nothing but "poor" days. /demo is a
 // standalone page — same UI, same scoring code — seeded with the canned
 // Demo Scenarios from the Demo module (src/demo.ts) instead of a live weather
-// fetch, so it can make the case for the tool year-round. The tab labels and
-// captions below are page copy and stay here.
+// fetch, so it can make the case for the tool year-round. The Demo module is
+// the scenarios' single home, shared with the local demo server
+// (demo/demo-server.mjs). The tab labels and captions below are page copy and
+// stay here.
 
 const DEMO_TAB_LABELS: Record<string, string> = {
   'tap-now': 'Tap now',
