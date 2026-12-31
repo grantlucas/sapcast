@@ -4,25 +4,14 @@
 // few-week tapping season — outside it there's no freeze-thaw to show a
 // first-time visitor, so the live forecast can't make the case for itself.
 // These scenarios push fabricated but plausible temperatures through the
-// real scoring/ensemble code (scoreDay, findBestWindow,
-// generateRecommendation, getSeasonInfo, ensembleDaily), so every rating,
-// recommendation and date the demo shows is what the production code
-// actually computes — only the temperatures are made up. The same scenarios
+// real Forecast module (buildForecast), so every rating, recommendation and
+// date the demo shows is what the production code actually computes — only the temperatures are made up. The same scenarios
 // generate the screenshots in DEMO.md through demo/demo-server.mjs.
 //
 // Imports carry their .ts extension so Node's type stripping can load this
-// module directly, as the local demo server does with the scoring and
-// weather modules.
+// module directly, as the local demo server does.
 
-import {
-  scoreDay,
-  findBestWindow,
-  generateRecommendation,
-  getSeasonContext,
-  applySeasonContext,
-  type ForecastDay,
-} from './scoring.ts';
-import { ensembleDaily } from './weather.ts';
+import { buildForecast, type Conditions, type Forecast } from './forecast.ts';
 
 export const DEMO_TODAY = '2026-03-10';
 export const DEMO_LAT = 45.35; // Ottawa valley — a mid-range sugarbush latitude
@@ -158,13 +147,17 @@ function demoDates(n: number, today: string): string[] {
   return out;
 }
 
+// The response for a Demo Scenario: its Forecast plus the scenario's current
+// conditions and a cached flag, as the Worker's forecast endpoint sends them.
+export type DemoForecast = Forecast & { current: DemoScenario['current']; cached: false };
+
 // Builds the response the hosted demo embeds for a scenario. An unknown name
 // falls back to the tap-now scenario.
-export function buildDemoForecast(name: string) {
+export function buildDemoForecast(name: string): DemoForecast {
   const sc = DEMO_SCENARIOS[name] ?? DEMO_SCENARIOS['tap-now'];
   const dates = demoDates(sc.temps.length, sc.today ?? DEMO_TODAY);
 
-  const namedSources = DEMO_SOURCE_NAMES.map((sourceName, si) => ({
+  const sources = DEMO_SOURCE_NAMES.map((sourceName, si) => ({
     name: sourceName,
     days: dates.map((date, di) => ({
       date,
@@ -173,40 +166,10 @@ export function buildDemoForecast(name: string) {
     })),
   }));
 
-  const ensembled = ensembleDaily(namedSources.map((s) => s.days));
-
-  const sourcesMap: Record<string, Record<string, { tempHigh: number; tempLow: number }>> = {};
-  for (const { name: sourceName, days: sDays } of namedSources) {
-    const byDate: Record<string, { tempHigh: number; tempLow: number }> = {};
-    for (const d of sDays) {
-      byDate[d.date] = { tempHigh: d.tempHigh, tempLow: d.tempLow };
-    }
-    sourcesMap[sourceName] = byDate;
-  }
-
-  const days: ForecastDay[] = ensembled.map(({ date, tempHigh, tempLow }, i) => {
-    const { rating, score } = scoreDay(tempLow, tempHigh);
-    return { date, tempHigh, tempLow, summary: sc.summaries[i] ?? '', icon: '', rating, score };
+  const conditions: Record<string, Conditions> = {};
+  dates.forEach((date, i) => {
+    conditions[date] = { summary: sc.summaries[i] ?? '', icon: '' };
   });
 
-  const bestWindow = findBestWindow(days);
-  const season = getSeasonContext(DEMO_LAT, dates[0]);
-  const recommendation = applySeasonContext(generateRecommendation(days, bestWindow), bestWindow, season);
-  const seasonInfo = season.info;
-
-  return {
-    current: sc.current,
-    today: days[0] ?? null,
-    days,
-    sources: sourcesMap,
-    bestWindow: bestWindow ? {
-      startDate: bestWindow.start,
-      endDate: bestWindow.end,
-      length: bestWindow.days.length,
-      avgScore: bestWindow.totalScore / bestWindow.days.length,
-    } : null,
-    recommendation,
-    seasonInfo,
-    cached: false,
-  };
+  return { current: sc.current, ...buildForecast(sources, DEMO_LAT, conditions), cached: false };
 }

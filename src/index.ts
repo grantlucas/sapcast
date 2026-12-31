@@ -1,21 +1,8 @@
 // Sapcast — Cloudflare Worker
 // Serves the frontend and proxies/caches weather API requests
 
-import {
-  scoreDay,
-  findBestWindow,
-  generateRecommendation,
-  getSeasonContext,
-  applySeasonContext,
-  type ForecastDay,
-  type SeasonInfo,
-} from './scoring';
-import {
-  parsePirateWeatherDaily,
-  parseOpenMeteoDaily,
-  ensembleDaily,
-  type DailyTemp,
-} from './weather';
+import { parsePirateWeatherDaily, parseOpenMeteoDaily } from './weather';
+import { buildForecast, type Conditions, type Forecast, type Source } from './forecast';
 import { buildDemoForecast, DEMO_SCENARIO_ORDER } from './demo';
 
 interface Env {
@@ -30,26 +17,9 @@ interface CurrentConditions {
   icon: string;
 }
 
-interface SourceDay {
-  tempHigh: number;
-  tempLow: number;
-}
-
-interface ForecastResult {
-  current: CurrentConditions;
-  today: ForecastDay | null;
-  days: ForecastDay[];
-  sources: Record<string, Record<string, SourceDay>>; // sourceName -> date -> temps
-  bestWindow: {
-    startDate: string;
-    endDate: string;
-    length: number;
-    avgScore: number;
-  } | null;
-  recommendation: { type: string; message: string };
-  seasonInfo: SeasonInfo | null;
-  cached: boolean;
-}
+// What /api/forecast sends: the Forecast plus the current conditions and
+// whether it came from the cache.
+type ForecastResult = Forecast & { current: CurrentConditions; cached: boolean };
 
 const CACHE_TTL = 10800; // 3 hours in seconds
 const GEOCODE_CACHE_TTL = 2592000; // 30 days — postal code coords don't change
@@ -118,68 +88,28 @@ async function handleForecast(request: Request, env: Env): Promise<Response> {
     icon: currently.icon ?? '',
   };
 
-  // Parse each successful source into named DailyTemp arrays then ensemble
-  const namedSources: { name: string; days: DailyTemp[] }[] = [];
-  if (pwJson) namedSources.push({ name: 'Pirate Weather (US)', days: parsePirateWeatherDaily(pwJson) });
-  if (ecmwfResult.status === 'fulfilled') namedSources.push({ name: 'ECMWF (EU)', days: parseOpenMeteoDaily(ecmwfResult.value) });
-  if (gemResult.status === 'fulfilled') namedSources.push({ name: 'GEM (Canada)', days: parseOpenMeteoDaily(gemResult.value) });
-  if (gfsResult.status === 'fulfilled') namedSources.push({ name: 'GFS (US)', days: parseOpenMeteoDaily(gfsResult.value) });
+  // Parse each successful Source; names are what the page shows per Source
+  const sources: Source[] = [];
+  if (pwJson) sources.push({ name: 'Pirate Weather (US)', days: parsePirateWeatherDaily(pwJson) });
+  if (ecmwfResult.status === 'fulfilled') sources.push({ name: 'ECMWF (EU)', days: parseOpenMeteoDaily(ecmwfResult.value) });
+  if (gemResult.status === 'fulfilled') sources.push({ name: 'GEM (Canada)', days: parseOpenMeteoDaily(gemResult.value) });
+  if (gfsResult.status === 'fulfilled') sources.push({ name: 'GFS (US)', days: parseOpenMeteoDaily(gfsResult.value) });
 
-  if (namedSources.length === 0) {
+  if (sources.length === 0) {
     return Response.json({ error: 'Failed to reach any weather API' }, { status: 502 });
   }
 
-  const ensembled = ensembleDaily(namedSources.map(s => s.days));
-
-  // Build per-source lookup: sourceName -> date -> { tempHigh, tempLow }
-  const sourcesMap: Record<string, Record<string, SourceDay>> = {};
-  for (const { name, days: sDays } of namedSources) {
-    const byDate: Record<string, SourceDay> = {};
-    for (const d of sDays) {
-      byDate[d.date] = { tempHigh: d.tempHigh, tempLow: d.tempLow };
-    }
-    sourcesMap[name] = byDate;
-  }
-
-  // Summary and icon come from Pirate Weather; other sources don't provide them
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const pwByDate = new Map<string, { summary: string; icon: string }>();
+  // Conditions come from Pirate Weather; other Sources don't provide them
+  const conditions: Record<string, Conditions> = {};
   if (pwJson) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     for (const d of (pwJson.daily?.data ?? []) as any[]) {
       const date = new Date(d.time * 1000).toISOString().split('T')[0];
-      pwByDate.set(date, { summary: d.summary ?? '', icon: d.icon ?? '' });
+      conditions[date] = { summary: d.summary ?? '', icon: d.icon ?? '' };
     }
   }
 
-  const days: ForecastDay[] = ensembled.map(({ date, tempHigh, tempLow }) => {
-    const { rating, score } = scoreDay(tempLow, tempHigh);
-    const { summary, icon } = pwByDate.get(date) ?? { summary: '', icon: '' };
-    return { date, tempHigh, tempLow, summary, icon, rating, score };
-  });
-
-  // Find best tapping window and generate recommendation
-  const bestWindow = findBestWindow(days);
-  const today = days[0]?.date ?? new Date().toISOString().split('T')[0];
-  const season = getSeasonContext(lat, today);
-  const recommendation = applySeasonContext(generateRecommendation(days, bestWindow), bestWindow, season);
-  const seasonInfo = season.info;
-
-  const result: ForecastResult = {
-    current,
-    today: days[0] || null,
-    days,
-    sources: sourcesMap,
-    bestWindow: bestWindow ? {
-      startDate: bestWindow.start,
-      endDate: bestWindow.end,
-      length: bestWindow.days.length,
-      avgScore: bestWindow.totalScore / bestWindow.days.length,
-    } : null,
-    recommendation,
-    seasonInfo,
-    cached: false,
-  };
+  const result: ForecastResult = { current, ...buildForecast(sources, lat, conditions), cached: false };
 
   // Store in KV cache
   if (env.FORECAST_CACHE) {
