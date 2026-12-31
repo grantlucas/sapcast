@@ -64,3 +64,17 @@ Daily sap collection is tracked in `data/sap-collection.csv`. Columns:
 
 Tests live alongside source (`src/scoring.test.ts`). Only the pure scoring
 logic is tested; the Worker handler is not. Tests use Vitest with TypeScript.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues on `grantlucas/sapcast`, used through `gh`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default triage labels, each named after its role (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
